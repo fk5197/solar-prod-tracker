@@ -1,0 +1,71 @@
+# One-click stack: Postgres (with PostGIS) + NestJS backend + static React frontend.
+# Render: New → Blueprint → connect this repo → Apply. No env vars to fill in.
+# First time you open the public URL, a setup wizard creates your admin account.
+
+databases:
+  - name: solar-prod-db
+    plan: free
+    postgresMajorVersion: "16"
+    # PostGIS + pgcrypto are CREATEd by the backend's init-db on first boot
+    # (both ship enabled on Render Postgres).
+
+services:
+  # ─── Backend (NestJS) ─────────────────────────────────────────────────────
+  - type: web
+    name: solar-prod-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    healthCheckPath: /api/healthz
+    buildCommand: npm install && npm run build
+    startCommand: npm run start:prod
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: solar-prod-db
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: JWT_REFRESH_TTL
+        value: 7d
+      # Auto-injected hostname of the frontend service. Backend prefixes it with
+      # https:// to build the CORS allow-list — no manual step.
+      - key: FRONTEND_HOST
+        fromService:
+          name: solar-prod-frontend
+          type: web
+          property: host
+
+  # ─── Frontend (Vite static build) ─────────────────────────────────────────
+  - type: web
+    name: solar-prod-frontend
+    runtime: static
+    plan: free
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      # Auto-injected hostname of the backend. The API client prefixes https://.
+      - key: VITE_API_BASE_HOST
+        fromService:
+          name: solar-prod-backend
+          type: web
+          property: host
+    routes:
+      # SPA fallback for React Router.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
